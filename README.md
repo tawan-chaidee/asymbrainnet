@@ -52,7 +52,7 @@ These transforms varied orientation, position, and apparent size without changin
 
 Instead of passing the full 3D volume through a 3D CNN, the pipeline extracted two slice sequences: axial slices and sagittal slices.
 
-Each slice passed through a shared EfficientNet-B0 backbone, which served as our 2D CNN feature extractor. This extracted local image features at a lower computational cost than a large 3D convolutional network.
+Every slice, whether axial or sagittal, passed through the same EfficientNet-B0-based 2D CNN. “Shared” means the network weights were reused rather than training a separate CNN for each plane. This extracted local image features at a lower computational cost than a large 3D convolutional network.
 
 The CNN output was projected into a fixed-size vector. Each slice therefore became a token carrying information about one part of the scan.
 
@@ -60,13 +60,13 @@ The CNN output was projected into a fixed-size vector. Each slice therefore beca
 flowchart LR
     V[3D CT volume] --> A[Axial slices]
     V --> S[Sagittal slices]
-    A --> E1[Shared EfficientNet-B0]
-    S --> E2[Shared EfficientNet-B0]
+    A --> E1[2D CNN - same weights for every slice]
+    S --> E2[2D CNN - same weights for every slice]
     E1 --> P1[Slice features + positional encoding]
     E2 --> P2[Slice features + positional encoding]
     P1 --> T1[Transformer encoder]
     P2 --> T2[Transformer encoder]
-    T1 --> M[Combine plane summaries]
+    T1 --> M[Merge axial and sagittal summaries]
     T2 --> M
     M --> C[Classification output]
 ```
@@ -75,7 +75,7 @@ Attention does not inherently know where a token appeared in a sequence. We ther
 
 A learnable `CLS` token gave each branch a place to collect a summary of its slice sequence. The Transformer encoder then used self-attention and feed-forward layers to let each slice representation draw context from the other slices.
 
-We ran this process for both the axial and sagittal planes, then combined their summaries before prediction.
+Each plane produced one summary vector. We merged the axial and sagittal summaries into a single representation before prediction.
 
 The main idea was that attention across the axial and sagittal slice sequences would let the model learn how different parts of the scan relate to one another. That could preserve more spatial context than treating each slice separately, while avoiding the cost of a full 3D CNN.
 
