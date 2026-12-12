@@ -110,33 +110,35 @@ This design was intended to test the domain-knowledge hypothesis. The model was 
 
 Models were selected using **PR-AUC**, the main metric reported in the study. PR-AUC summarises positive-class precision and recall, making it more informative here than overall accuracy alone.
 
-The strongest reported configuration used about **11 million parameters** and **34 GFLOPs**, compared with about **29 million parameters** and **940 GFLOPs** for the M3T baseline. PR-AUC increased from roughly **0.32 to 0.62**, and AUC from roughly **0.70 to 0.90**.
+The strongest reported configuration used about **11 million parameters** and **34 GFLOPs**, compared with about **29 million parameters** and **940 GFLOPs** for the M3T baseline. PR-AUC increased from roughly **0.32 to 0.62**. The value reported for both AUC and Recall increased from roughly **0.70 to 0.90**.
 
-| Configuration | Params | GFLOPs | PR-AUC | AUC | Recall | Accuracy | F1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| M3T baseline | ~29M | ~940 | 0.32 | 0.70 | 0.70 | 0.91 | 0.73 |
-| SwinUNETR + SACA | ~18M | ~20 | 0.35 | 0.79 | 0.79 | 0.89 | 0.75 |
-| M3T + contrastive | ~29M | ~940 | 0.48 | 0.71 | 0.71 | 0.72 | 0.70 |
-| 2D CNN + Transformer + contrastive | ~5M | ~17 | 0.43 | 0.79 | 0.79 | 0.92 | 0.79 |
-| 2D CNN + Transformer + axial-sagittal input + contrastive | ~7M | ~34 | 0.52 | 0.85 | 0.85 | 0.94 | 0.83 |
-| 2D CNN + Transformer + axial-sagittal fusion + contrastive | ~11M | ~34 | 0.58 | 0.89 | 0.89 | 0.94 | 0.86 |
-| **Final axial-sagittal symmetry-aware model** | **~11M** | **~34** | **0.62** | **0.90** | **0.90** | **0.95** | **0.87** |
+| Configuration | Params | GFLOPs | PR-AUC | AUC / Recall* | Accuracy | F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| M3T baseline | ~29M | ~940 | 0.32 | 0.70 | 0.91 | 0.73 |
+| SwinUNETR + SACA | ~18M | ~20 | 0.35 | 0.79 | 0.89 | 0.75 |
+| M3T + contrastive | ~29M | ~940 | 0.48 | 0.71 | 0.72 | 0.70 |
+| 2D CNN + Transformer + contrastive | ~5M | ~17 | 0.43 | 0.79 | 0.92 | 0.79 |
+| 2D CNN + Transformer + axial-sagittal input + contrastive | ~7M | ~34 | 0.52 | 0.85 | 0.94 | 0.83 |
+| 2D CNN + Transformer + axial-sagittal fusion + contrastive | ~11M | ~34 | 0.58 | 0.89 | 0.94 | 0.86 |
+| **Final axial-sagittal symmetry-aware model** | **~11M** | **~34** | **0.62** | **0.90** | **0.95** | **0.87** |
 
 *Configuration labels are simplified in this public version. The project report contains the exact model names.*
 
-The table shows the development progression rather than a ranked leaderboard. Lower parameter counts and GFLOPs are better; higher values are better for the five performance metrics.
+**AUC / Recall***: the source report reports identical AUC and Recall values for every configuration. That is likely a duplicated or mislabelled column, so it is shown once here and not treated as two independent results.
+
+The table shows the development progression rather than a ranked leaderboard. Lower parameter counts and GFLOPs are better; higher values are better for the four reported metric groups.
 
 Compared with the M3T baseline, the final model used approximately:
 
 - **Parameters:** about 2.7 times fewer than the baseline.
 - **Estimated computation:** about 28 times lower than the baseline.
 - **PR-AUC:** increased from roughly 0.32 to 0.62.
-- **AUC:** increased from roughly 0.70 to 0.90.
+- **AUC / Recall:** the duplicated reported value increased from roughly 0.70 to 0.90.
 - **F1:** increased from roughly 0.73 to 0.87.
 
 The configurations expose different cost-performance tradeoffs. SwinUNETR + SACA reduced computation substantially relative to M3T, but its classification metrics were weaker. The 2D CNN + Transformer + contrastive configuration was cheaper still, although its PR-AUC remained lower. Using both axial and sagittal planes increased computation but produced a large performance gain, and the final symmetry-aware configuration reported the strongest metrics.
 
-The final two rows provide a useful partial comparison. They report the same parameter count and computational estimate, with symmetry-aware attention as the added step. That step raised PR-AUC from roughly **0.58 to 0.62**, AUC from roughly **0.89 to 0.90**, and F1 from roughly **0.86 to 0.87**. This suggests that the asymmetry mechanism added useful signal within this setup, though it is not independent or external validation.
+The final two rows provide a useful partial comparison. They report the same parameter count and computational estimate, with symmetry-aware attention as the added step. That step raised PR-AUC from roughly **0.58 to 0.62**, the duplicated AUC/Recall value from roughly **0.89 to 0.90**, and F1 from roughly **0.86 to 0.87**. This suggests that the asymmetry mechanism added useful signal within this setup, though it is not independent or external validation.
 
 ## What the result suggests
 
