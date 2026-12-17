@@ -1,43 +1,43 @@
-# AsymBrainNet: Symmetry-Aware Multi-Plane Transformer for 3D Brain Herniation Classification
+# AsymBrainNet
 
-**AsymBrainNet** is a 3D CT classification architecture for detecting brain herniation under small-data (~500 scans, ~21% positive) and limited-compute constraints. By combining a weight-shared 2D CNN slice encoder, CrossViT-style axial–sagittal fusion, a dedicated **Symmetry Attention** layer, and **mirrored contrastive learning**, AsymBrainNet outperforms the CVPR 2022 M3T baseline across every metric while cutting model size by **2.7×** and compute by **28×**.
+**Symmetry-Aware Multi-Plane Transformer for 3D Brain Herniation Classification**
 
-### Key Results (5-Fold Stratified Cross-Validation)
+AsymBrainNet is a 3D CT classifier designed for small, imbalanced clinical datasets (~500 scans, ~21% positive). By combining a weight-shared 2D slice encoder, CrossViT axial–sagittal fusion, and explicit **symmetry inductive biases**, it outperforms the CVPR 2022 M3T baseline across every metric—using **2.7× fewer parameters** and **28× less compute**.
 
-| Metric | M3T Baseline (CVPR 2022) | **AsymBrainNet (Ours)** | Delta |
+### Headline Results *(5-Fold Stratified CV)*
+
+| Metric | M3T Baseline *(CVPR 2022)* | **AsymBrainNet** | Improvement |
 | --- | ---: | ---: | ---: |
 | **PR-AUC** *(primary)* | 0.32 | **0.62** | **+0.30** |
 | **ROC-AUC** | 0.70 | **0.90** | **+0.20** |
 | **F1 Score** | 0.73 | **0.87** | **+0.14** |
 | **Accuracy** | 0.91 | **0.95** | **+0.04** |
 | **Parameters** | ~29.2M | **~10.9M** | **2.7× smaller** |
-| **Compute (`fvcore`)** | ~938 GFLOPs | **~34 GFLOPs** | **28× lower** |
+| **Compute** *(`fvcore`)* | ~938 GFLOPs | **~34 GFLOPs** | **28× lower** |
 
 ---
 
-## Problem & Motivation
+## Why This Problem Is Hard
 
-Brain herniation is a life-threatening emergency caused by elevated intracranial pressure, where rapid triage on head CT is critical. Training 3D deep learning models on clinical CT faces four coupled challenges:
+Brain herniation is a time-critical emergency driven by elevated intracranial pressure. Automating triage on head CT is difficult because four constraints compound at once:
 
-1. **Severe class imbalance & small sample size:** ~100 herniation-positive cases out of ~500 CT series (~21% positive), with non-herniation controls spanning multiple structural conditions that visually overlap with herniation.
-2. **Lower soft-tissue contrast than MRI:** CT scans exhibit weaker soft-tissue separation and heterogeneous slice thickness (e.g., 1.0–1.25 mm).
-3. **Prohibitive 3D CNN compute:** Volumetric baselines such as M3T require ~29M parameters and ~938 GFLOPs per volume.
-4. **Underused clinical prior:** Brain herniation is characterized by **hemispheric asymmetry and midline shift**, which generic 3D classifiers must rediscover from scratch on limited data.
+- **Small, imbalanced data:** ~100 positive scans out of ~500 CT series (~21%), with non-herniation controls that visually overlap with herniated anatomy.
+- **Low soft-tissue contrast:** Head CT has weaker soft-tissue separation than MRI and variable slice thickness (1.0–1.25 mm).
+- **Heavy 3D baselines:** Volumetric models like M3T require ~29M parameters and ~938 GFLOPs per scan—impractical to iterate on with limited compute.
+- **Unused anatomical prior:** Herniation produces **hemispheric asymmetry and midline shift**, yet standard 3D networks must rediscover symmetry from scratch on a few hundred examples.
 
-AsymBrainNet addresses these directly through two design hypotheses:
-- **Multi-plane slice tokenization** (axial + sagittal) with CrossViT fusion preserves volumetric context at a fraction of 3D CNN cost.
-- **Explicit symmetry inductive biases**—both inside attention and in the training objective—amplify subtle asymmetry cues without increasing parameter count or FLOPs.
+**Core idea:** Replace dense 3D convolutions with multi-plane slice tokenization, and bake hemispheric symmetry directly into both **attention** and **contrastive training**.
 
 ---
 
 ## Architecture
 
-Each CT volume is standardized to `(128, 128, 128)` via bicubic anti-aliased resizing, top/bottom zero padding, and soft-tissue Hounsfield Unit windowing (level **40 HU**, width **80 HU**). During training, in-plane random affine augmentations (±30° rotation, ±10% translation, 0.9–1.1× scale) simulate acquisition and anatomical variance.
+Each volume is standardized to `(128, 128, 128)` using anti-aliased bicubic resizing, top/bottom zero padding, and soft-tissue windowing (**level 40 HU, width 80 HU**). Training applies in-plane random affine augmentations (±30° rotation, ±10% shift, 0.9–1.1× scale).
 
 ```mermaid
 flowchart LR
-    V["3D CT Volume<br/>(128 × 128 × 128)"] --> S["Sagittal Slices (128)"]
-    V --> A["Axial Slices (128)"]
+    V["3D CT Volume<br/>128 × 128 × 128"] --> S["128 Sagittal Slices"]
+    V --> A["128 Axial Slices"]
 
     S --> E1["Shared EfficientNet-B0<br/>+ 2-Layer MLP Projection"]
     A --> E2["Shared EfficientNet-B0<br/>+ 2-Layer MLP Projection"]
@@ -45,48 +45,50 @@ flowchart LR
     E1 --> P1["[CLS_sag, T_sag] + Sinusoidal PE"]
     E2 --> P2["[CLS_ax, T_ax] + Sinusoidal PE"]
 
-    P1 --> SYM["Symmetry Attention Layer<br/>(Q: seq, K/V: reversed seq)<br/>+ Self-Attention"]
+    P1 --> SYM["Symmetry Attention<br/>(Q: seq, K/V: reversed seq)<br/>+ Self-Attention"]
     P2 --> SA["Self-Attention Layers"]
 
     SYM --> X["CrossViT Cross-Plane Fusion<br/>(× k stacked blocks)"]
     SA --> X
 
-    X --> OUT["Merged CLS Representation<br/>→ Classification + Contrastive Head"]
+    X --> OUT["Merged CLS Embedding<br/>→ BCE + Contrastive Heads"]
 ```
 
-### 1. Weight-Shared Multi-Plane Feature Extraction
-Rather than running a heavy 3D CNN over the volume, AsymBrainNet slices the volume along the **sagittal** and **axial** planes and passes every slice through a single pretrained **EfficientNet-B0** 2D backbone (reusing weights across planes). A non-linear projection (`Linear → ReLU → Linear`) maps each slice feature into a $d$-dimensional token, prepended with learnable `CLS_sag` / `CLS_ax` tokens and sinusoidal positional encodings.
+### 1. Weight-Shared Multi-Plane Tokenization
+*Preserve 3D context without 3D convolution cost.*
+A single pretrained **EfficientNet-B0** extracts features from every axial and sagittal slice (weights shared across both planes). A 2-layer MLP (`Linear → ReLU → Linear`) projects each slice into a $d$-dimensional token, prepended with learnable `CLS` tokens and sinusoidal positional encodings.
 
-### 2. Symmetry Attention Encoder Layer
-In the initial sagittal Transformer block, AsymBrainNet replaces standard self-attention with a **Symmetry Attention** layer. Given a token sequence $X$, positional encoding and LayerNorm are applied to both $X$ and its reversed sequence $\text{reverse}(X)$; multi-head attention then queries the forward sequence against the reversed keys and values:
+### 2. Symmetry Attention Layer
+*Expose left–right asymmetry directly inside attention—at zero extra parameter or FLOP cost.*
+In the first sagittal block (which traverses left-to-right across brain hemispheres), standard self-attention is replaced with cross-attention between the forward sequence $X$ and its reversed copy $\text{reverse}(X)$:
 
 $$\vec{X} = \text{LN}(\text{PE}(X)), \qquad \vec{X}_{\text{rev}} = \text{LN}(\text{PE}(\text{reverse}(X)))$$
 
-$$\tilde{X} = \text{MHA}\!\left(\vec{X},\, \vec{X}_{\text{rev}},\, \vec{X}_{\text{rev}}\right)$$
-
-Because the sagittal plane traverses left-to-right across hemispheres, attending between forward and reversed slice order directly exposes hemispheric asymmetry at **zero extra parameter or FLOP cost**.
+$$\tilde{X} = \text{MHA}(\vec{X},\, \vec{X}_{\text{rev}},\, \vec{X}_{\text{rev}})$$
 
 ### 3. CrossViT Cross-Plane Fusion
-After intra-plane encoding, **CrossViT cross-attention** exchanges each branch's `CLS` token with the slice tokens of the opposite plane, fusing axial and sagittal context across $k$ stacked blocks into a unified volumetric representation.
+*Fuse complementary views across planes.*
+Across $k$ stacked encoder blocks, each plane's `CLS` token cross-attends to the slice tokens of the opposite plane, combining axial and sagittal context into one volumetric representation.
 
 ### 4. Two-Step Optimization & Mirrored Contrastive Learning
-Each training batch runs a two-step update with separate `AdamW` optimizers (weight decay `0.05`, `CosineAnnealingWarmRestarts` with $T_0 = 10$):
+*Enforce mirror invariance on normal scans and mirror separation on herniated scans.*
+Each batch runs two updates with separate `AdamW` optimizers (weight decay `0.05`, `CosineAnnealingWarmRestarts` with $T_0 = 10$):
 
-1. **Classification step:** `BCEWithLogitsLoss` (positive class weight `1.1`) paired with `WeightedRandomSampler` to counter class imbalance.
-2. **Asymmetry contrastive step:** Each scan $x$ (label $t \in \{0, 1\}$) is paired with its horizontally flipped copy $x'$. Both pass through the shared encoder $f_\theta$ to produce embeddings $e = f_\theta(x)$ and $e' = f_\theta(x')$ with Euclidean distance $D = \|e - e'\|_2$:
+1. **Classification:** `BCEWithLogitsLoss` (positive weight `1.1`) + `WeightedRandomSampler` to counter class imbalance.
+2. **Contrastive asymmetry:** Each scan $x$ (label $t \in \{0, 1\}$) is paired with its horizontally flipped copy $x'$. With shared encoder embeddings $e = f_\theta(x)$, $e' = f_\theta(x')$, and Euclidean distance $D = \|e - e'\|_2$:
 
-$$\mathcal{L}_{\text{contra}} = (1 - t)\, D^2 + t\,\bigl[\max(0,\, m - D)\bigr]^2$$
+$$\mathcal{L}_{\text{contra}} = (1 - t) D^2 + t \max(0, m - D)^2$$
 
-- **Non-herniation ($t = 0$):** pulls $e$ and $e'$ together, enforcing mirror invariance on symmetric anatomy.
-- **Herniation ($t = 1$):** pushes $e$ and $e'$ apart up to margin $m > 0$, amplifying structural asymmetry.
+- **Non-herniation ($t = 0$):** pulls $e$ and $e'$ together.
+- **Herniation ($t = 1$):** pushes $e$ and $e'$ apart by margin $m > 0$.
 
 ---
 
-## Experimental Results & Ablation Progression
+## Ablation & Model Progression
 
-Models were evaluated via **5-fold stratified cross-validation**, selecting checkpoints by **PR-AUC** (primary metric under class imbalance). GFLOPs were profiled with `fvcore`.
+All models were evaluated with **5-fold stratified cross-validation**, selecting checkpoints by **PR-AUC** (the most informative metric under class imbalance).
 
-| Model Configuration | Params ↓ | GFLOPs ↓ | PR-AUC ↑ | ROC-AUC ↑ | Accuracy ↑ | F1 ↑ |
+| Configuration | Params ↓ | GFLOPs ↓ | PR-AUC ↑ | ROC-AUC ↑ | Accuracy ↑ | F1 ↑ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | M3T Baseline *(ResNet + Multi-plane + Transformer)* | ~29.2M | ~938 | 0.32 | 0.70 | 0.91 | 0.73 |
 | SwinUNETR + SACA | ~17.5M | ~20 | 0.35 | 0.79 | 0.89 | 0.75 |
@@ -96,28 +98,28 @@ Models were evaluated via **5-fold stratified cross-validation**, selecting chec
 | EffNet-B0 + CrossViT Multi-plane + Contrastive | ~10.9M | ~34 | 0.58 | 0.89 | 0.94 | 0.86 |
 | **AsymBrainNet *(+ Symmetry Attention)*** | **~10.9M** | **~34** | **0.62** | **0.90** | **0.95** | **0.87** |
 
-### Key Takeaways
-- **Backbone efficiency:** Replacing M3T's 3D/ResNet pipeline with a weight-shared EfficientNet-B0 slice encoder cut compute by **~28×** while improving ROC-AUC and F1.
-- **Multi-plane + CrossViT fusion:** Adding axial–sagittal inputs and CrossViT cross-plane attention drove the largest jump in class separation (PR-AUC `0.43 → 0.58`, ROC-AUC `0.79 → 0.89`).
-- **Symmetry Attention gain at zero extra cost:** Adding the Symmetry Attention layer on top of CrossViT fusion improved PR-AUC from **0.58 → 0.62**, ROC-AUC from **0.89 → 0.90**, and F1 from **0.86 → 0.87** with identical parameter count and GFLOPs.
+### What Drove the Gains
+1. **28× compute reduction:** Replacing M3T's 3D/ResNet backbone with a weight-shared EfficientNet-B0 slice encoder slashed FLOPs from ~938 to ~17–34 while improving ROC-AUC and F1.
+2. **Biggest accuracy jump (+0.15 PR-AUC):** Adding axial–sagittal inputs and CrossViT cross-plane fusion pushed PR-AUC from `0.43 → 0.58` and ROC-AUC from `0.79 → 0.89`.
+3. **Zero-cost symmetry gain (+0.04 PR-AUC):** Adding the Symmetry Attention layer lifted PR-AUC from `0.58 → 0.62` and F1 from `0.86 → 0.87` with identical parameters and GFLOPs.
 
 ---
 
-## Interpretability via Attention Rollout
+## Interpretability: Attention Rollout
 
-To verify that the network focuses on anatomically plausible regions, self-attention weights across all Transformer layers (257 tokens: `CLS` + 128 axial + 128 sagittal) are aggregated using recursive **attention rollout**:
+To verify the model attends to real anatomy rather than dataset artifacts, self-attention across all Transformer layers (257 tokens: `CLS` + 128 axial + 128 sagittal) is aggregated via recursive **attention rollout**:
 
 $$\bar{A}(l_i) = \begin{cases} A(l_i) & i = 1 \\ A(l_i)\,\bar{A}(l_{i-1}) & i > 1 \end{cases}$$
 
-Axial and sagittal attention distributions are projected across planes via column-wise averaging, and coronal attention maps are synthesized via outer products of axial and sagittal weights. Across herniation cases, rollout maps consistently concentrate on the **central midline** (midline shift / subfalcine regions) and the **foramen magnum / tonsillar region**, with pronounced left–right hemispheric asymmetry in sagittal slices.
+Axial and sagittal weights are projected across views via column-wise averaging, and coronal maps are synthesized via their outer product. Across herniation cases, rollout maps consistently concentrate on the **central midline** (midline shift / subfalcine regions) and the **foramen magnum / tonsillar region**, with clear left–right hemispheric asymmetry in sagittal slices.
 
 ---
 
-## Limitations & Future Work
+## Limitations & Next Steps
 
-- **Single-center internal validation:** Results reflect 5-fold cross-validation on ~500 CT series from a single clinical distribution; multi-center external validation is required to confirm generalization.
-- **Cross-modality baseline gap:** Comparison baselines (M3T, SwinUNETR + SACA) were originally designed for MRI, so part of their gap on CT may reflect modality mismatch in addition to architecture.
-- **Clinical translation:** Attention rollout provides qualitative localization but is not proof of clinical reasoning; prospective radiologist-in-the-loop evaluation and probability calibration remain necessary prior to clinical deployment.
+- **Internal validation only:** Results come from 5-fold CV on ~500 CT series from a single clinical center; multi-center external validation is needed to establish generalization.
+- **Modality gap in baselines:** M3T and SwinUNETR + SACA were originally designed for MRI, so part of their drop on CT may reflect domain mismatch alongside architecture.
+- **Not clinical proof:** Attention maps provide qualitative sanity checks, not clinical validation; probability calibration and prospective radiologist-in-the-loop evaluation remain required before deployment.
 
 ---
 
@@ -131,4 +133,4 @@ Axial and sagittal attention distributions are projected across planes via colum
 
 ### Scope & Disclosure
 
-This repository is a public research write-up summarizing a 2024 B.Sc. senior project; it is not an official publication or a clinical diagnostic tool. To protect patient privacy and respect institutional data agreements, all institutional identifiers, patient demographics, and patient-derived CT images are omitted, and reported metrics are rounded aggregate cross-validation figures.
+This write-up summarizes a 2024 B.Sc. senior project for portfolio presentation; it is not an official publication or a clinical diagnostic tool. To protect patient privacy and institutional data agreements, all hospital identifiers, patient demographics, and patient-derived CT images are omitted, and reported metrics are rounded aggregate cross-validation figures.
